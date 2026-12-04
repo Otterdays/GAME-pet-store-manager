@@ -1,0 +1,1700 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manager Sim</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: 'Segoe UI', system-ui, sans-serif; background:#0d1117; color:#e8eef5; overflow:hidden; font-size:13px; }
+  #top { position:fixed; top:0; left:0; right:0; height:48px; background:linear-gradient(180deg, #161b22 0%, #0d1117 100%); border-bottom:1px solid #30363d; display:flex; align-items:center; gap:14px; padding:0 16px; z-index:2; backdrop-filter:blur(10px); }
+  #top b { color:#ffd166; font-weight:600; }
+  #left, #side { position:fixed; background:linear-gradient(135deg, #161b22 0%, #0d1117 100%); border:1px solid #30363d; border-radius:12px; padding:12px; z-index:2; box-shadow:0 4px 12px rgba(0,0,0,0.3); }
+  #left { top:58px; left:10px; width:200px; }
+  #side { top:58px; right:10px; width:340px; max-height:calc(100vh - 230px); overflow:auto; }
+  #log { position:fixed; bottom:10px; left:220px; right:360px; height:120px; overflow:auto; background:rgba(13,17,23,0.95); border:1px solid #30363d; border-radius:12px; padding:10px; font-size:12px; z-index:2; line-height:1.5; backdrop-filter:blur(10px); }
+  #hint { position:fixed; bottom:140px; left:220px; font-size:12px; opacity:.7; z-index:2; pointer-events:none; color:#8b949e; }
+  button { background:#21262d; color:#e8eef5; border:1px solid #30363d; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:12px; margin:2px 2px 2px 0; transition:all 0.2s ease; font-weight:500; }
+  button:hover { background:#30363d; border-color:#8b949e; transform:translateY(-1px); }
+  button:active { transform:translateY(0); }
+  button.on { background:#2a8a67; border-color:#3bb386; box-shadow:0 0 8px rgba(42,138,103,0.4); }
+  button:disabled { opacity:.4; cursor:not-allowed; transform:none; }
+  select { background:#21262d; color:#e8eef5; border:1px solid #30363d; border-radius:6px; padding:4px 8px; font-size:12px; max-width:100%; cursor:pointer; }
+  select:hover { border-color:#8b949e; }
+  .card { border:1px solid #30363d; border-radius:8px; padding:10px; margin:8px 0; background:rgba(22,27,34,0.5); transition:border-color 0.2s ease; }
+  .card:hover { border-color:#8b949e; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0; }
+  .muted { opacity:.6; color:#8b949e; }
+  .bar { height:8px; background:#21262d; border-radius:4px; overflow:hidden; margin:6px 0; border:1px solid #30363d; }
+  .bar i { display:block; height:100%; background:linear-gradient(90deg, #4cc9f0 0%, #4895ef 100%); transition:width 0.3s ease; }
+  h4 { margin:8px 0; font-size:15px; font-weight:600; color:#e8eef5; }
+  hr { border:0; border-top:1px solid #30363d; margin:12px 0; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:9; backdrop-filter:blur(5px); }
+  #modalBox { background:linear-gradient(135deg, #161b22 0%, #0d1117 100%); border:1px solid #30363d; padding:24px; border-radius:16px; width:460px; max-width:92vw; line-height:1.6; box-shadow:0 8px 32px rgba(0,0,0,0.4); }
+  canvas { display:block; }
+  ::-webkit-scrollbar { width:8px; }
+  ::-webkit-scrollbar-track { background:#0d1117; }
+  ::-webkit-scrollbar-thumb { background:#30363d; border-radius:4px; }
+  ::-webkit-scrollbar-thumb:hover { background:#8b949e; }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<div id="left"></div>
+<div id="side"></div>
+<div id="log"></div>
+<div id="hint"></div>
+<div id="modal"><div id="modalBox"></div></div>
+
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+/* ================= CONFIG ================= */
+const COLS = 16, ROWS = 12;
+const OPEN = 8, CLOSE = 20;          // hours
+const MIN_PER_SEC = 3;               // game minutes per real second at 1x
+const MAX_STAFF = 8;
+const RENT = 200, UTIL = 60;         // per store, per day
+const STORE_COST = 12000;
+const TRAINING_COST = 150;            // cost per training session
+const CUST_COLORS = [0xe76f51, 0x2a9d8f, 0xe9c46a, 0x8ab17d, 0xb5838d, 0x6d6875, 0xf4a261];
+const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+
+const KINDS = {
+  shelf:    { name:'Shelf',           cost:300, color:0x9b7653, h:0.9, max:30, cap:25 },
+  habitat:  { name:'Animal Habitat',  cost:600, color:0x3aa675, h:0.6, max:10, cap:6 },
+  register: { name:'Register',        cost:400, color:0xe9c46a, h:0.8, max:3 },
+  office:   { name:'Manager Office',  cost:800, color:0x7b6cf6, h:1.1, max:1 },
+  storage:  { name:'Storeroom',       cost:500, color:0x7d8594, h:1.0, max:1 },
+  sign:     { name:'Wall Sign',       cost:150, color:0xf4a261, h:0.4, max:8 },
+};
+const ROLES = {
+  cashier:   { name:'Cashier',       wage:[40,70],  color:0x4895ef },
+  stocker:   { name:'Stocker',       wage:[35,60],  color:0xf4a261 },
+  caretaker: { name:'Caretaker',     wage:[45,80],  color:0x2a9d8f },
+  manager:   { name:'Store Manager', wage:[90,150], color:0x7b6cf6 },
+};
+const STORE_TYPES = {
+  pet: {
+    name:'Pet Store', available:true,
+    products: [
+      { id:'food',  name:'Pet Food',       cost:4,  price:9,   demand:1.0 },
+      { id:'toys',  name:'Chew Toys',      cost:3,  price:8,   demand:0.6 },
+      { id:'bed',   name:'Pet Bed',        cost:12, price:28,  demand:0.3 },
+      { id:'leash', name:'Leash & Collar', cost:5,  price:14,  demand:0.4 },
+    ],
+    animals: [
+      { id:'goldfish', name:'Goldfish', cost:2,   price:8,   demand:0.9 },
+      { id:'hamster',  name:'Hamster',  cost:15,  price:35,  demand:0.6 },
+      { id:'puppy',    name:'Puppy',    cost:150, price:320, demand:0.15 },
+    ],
+  },
+  bakery:   { name:'Bakery',   available:false },
+  hardware: { name:'Hardware', available:false },
+};
+
+const FIRST = ['Ava','Ben','Cara','Dev','Eli','Fay','Gus','Hana','Ivo','Jo','Kai','Lena','Milo','Nia','Omar','Pia','Rafa','Sol','Tess','Uma'];
+const LAST  = ['Brooks','Chen','Diaz','Okafor','Novak','Reyes','Kim','Patel','Silva','Moore','Haas','Ito'];
+
+/* ================= STATE ================= */
+const S = {
+  cash: 6000, day: 1, min: OPEN*60, abs: 0, speed: 1, paused: false, over: false,
+  stores: [], active: 0, market: [], tool: 'select', sel: null, tab: 'sel',
+  msgs: [], nid: 1, reviews: [], loyalty: {}, nextLoyaltyId: 1,
+  loans: [], investments: 0, totalRev: 0, totalProfit: 0,
+};
+
+/* ================= HELPERS ================= */
+const $ = s => document.querySelector(s);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const rnd = (a,b) => a + Math.random()*(b-a);
+const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+const pad = n => String(n).padStart(2,'0');
+const clock = m => `${pad(Math.floor(m/60)%24)}:${pad(Math.floor(m%60))}`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = n => (n<0?'-':'') + '$' + Math.abs(Math.round(n)).toLocaleString();
+const curStore = () => S.stores[S.active];
+const managerOf = st => st.staff.find(s => s.role === 'manager');
+const itemDef = (st,id) => { const T = STORE_TYPES[st.type]; return T.products.find(p=>p.id===id) || T.animals.find(a=>a.id===id); };
+const isAnimal = (st,id) => STORE_TYPES[st.type].animals.some(a=>a.id===id);
+const freshDay = () => ({ rev:0, cogs:0, sales:0, lost:0, deaths:0 });
+const hourFactor = m => { const h = m/60; return 0.7 + 0.5*Math.exp(-((h-12.5)**2)/6) + 0.5*Math.exp(-((h-18)**2)/4); };
+
+function msg(t) {
+  S.msgs.unshift(`<span class="muted">[D${S.day} ${clock(S.min)}]</span> ${esc(t)}`);
+  S.msgs.length = Math.min(S.msgs.length, 60);
+  $('#log').innerHTML = S.msgs.slice(0,40).join('<br>');
+}
+
+/* ================= SCENE ================= */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x101820);
+scene.fog = new THREE.Fog(0x101820, 20, 50);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+document.body.prepend(renderer.domElement);
+renderer.domElement.style.position = 'fixed';
+renderer.domElement.style.inset = '0';
+
+const emissiveObjects = [];
+function addEmissive(mesh, color, intensity) {
+  mesh.material.emissive = new THREE.Color(color);
+  mesh.material.emissiveIntensity = intensity;
+  emissiveObjects.push(mesh);
+}
+
+const particles = [];
+function spawnMoneyParticle(x, z) {
+  const geo = new THREE.CircleGeometry(0.08, 8);
+  const mat = new THREE.MeshBasicMaterial({ color:0x4cc9f0, side:THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, 0.5, z);
+  mesh.rotation.x = -Math.PI/2;
+  scene.add(mesh);
+  particles.push({ mesh, life: 1, vy: 0.15 });
+}
+
+function spawnDebrisParticles(x, y, z, color) {
+  for (let i = 0; i < 8; i++) {
+    const geo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent:true });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    scene.add(mesh);
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 0.1 + Math.random() * 0.15;
+    particles.push({
+      mesh,
+      life: 1.5,
+      vx: Math.cos(angle) * speed,
+      vy: 0.2 + Math.random() * 0.3,
+      vz: Math.sin(angle) * speed,
+      rotX: (Math.random() - 0.5) * 10,
+      rotY: (Math.random() - 0.5) * 10,
+      rotZ: (Math.random() - 0.5) * 10
+    });
+  }
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt * 2;
+    p.mesh.position.y += (p.vy || 0) * dt;
+    p.mesh.position.x += (p.vx || 0) * dt;
+    p.mesh.position.z += (p.vz || 0) * dt;
+    if (p.vy !== undefined) p.vy -= 0.8 * dt;
+    p.mesh.rotation.x += (p.rotX || 0) * dt;
+    p.mesh.rotation.y += (p.rotY || 0) * dt;
+    p.mesh.rotation.z += (p.rotZ || 5) * dt;
+    p.mesh.material.opacity = p.life;
+    p.mesh.material.transparent = true;
+    if (p.life <= 0) {
+      scene.remove(p.mesh);
+      particles.splice(i, 1);
+    }
+  }
+}
+
+let usePerspective = false;
+const orthoCam = new THREE.OrthographicCamera(-1,1,1,-1,-200,200);
+const perspCam = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 500);
+let cam = orthoCam;
+const camTarget = new THREE.Vector3(COLS/2, 0, ROWS/2);
+let zoom = 13;
+let targetZoom = 13;
+let camAngle = Math.PI / 4;
+const CAM_OFFSET_BASE = new THREE.Vector3(7, 12, 9);
+const CAM_OFFSET = new THREE.Vector3().copy(CAM_OFFSET_BASE);
+let targetDist = 18;
+let currentDist = 18;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+const sun = new THREE.DirectionalLight(0xfffaf0, 1.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(8192, 8192);
+sun.shadow.bias = -0.0001;
+sun.shadow.normalBias = 0.02;
+Object.assign(sun.shadow.camera, { left:-20, right:20, top:20, bottom:-20, near:0.5, far:150 });
+scene.add(sun, sun.target);
+
+const fillLight = new THREE.DirectionalLight(0xced4ff, 0.4);
+fillLight.position.set(-10, 12, -10);
+fillLight.castShadow = true;
+fillLight.shadow.mapSize.set(2048, 2048);
+fillLight.shadow.camera.left = -15; fillLight.shadow.camera.right = 15;
+fillLight.shadow.camera.top = 15; fillLight.shadow.camera.bottom = -15;
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xfff4e0, 0.5);
+rimLight.position.set(10, 8, -10);
+rimLight.castShadow = true;
+rimLight.shadow.mapSize.set(2048, 2048);
+rimLight.shadow.camera.left = -15; rimLight.shadow.camera.right = 15;
+rimLight.shadow.camera.top = 15; rimLight.shadow.camera.bottom = -15;
+scene.add(rimLight);
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  const a = innerWidth / innerHeight;
+  if (usePerspective) {
+    perspCam.aspect = a;
+    perspCam.updateProjectionMatrix();
+  } else {
+    orthoCam.left = -zoom*a/2; orthoCam.right = zoom*a/2; orthoCam.top = zoom/2; orthoCam.bottom = -zoom/2;
+    orthoCam.updateProjectionMatrix();
+  }
+}
+
+function updateCameraOffset() {
+  CAM_OFFSET.set(
+    CAM_OFFSET_BASE.x * Math.cos(camAngle) + CAM_OFFSET_BASE.z * Math.sin(camAngle),
+    CAM_OFFSET_BASE.y,
+    -CAM_OFFSET_BASE.x * Math.sin(camAngle) + CAM_OFFSET_BASE.z * Math.cos(camAngle)
+  );
+}
+
+function toggleCameraMode() {
+  usePerspective = !usePerspective;
+  cam = usePerspective ? perspCam : orthoCam;
+  resize();
+  msg(usePerspective ? 'Switched to Perspective Camera' : 'Switched to Orthographic Camera');
+}
+addEventListener('resize', resize);
+
+const tileGeo = new THREE.BoxGeometry(0.98, 0.1, 0.98);
+const floorA = new THREE.MeshStandardMaterial({ color:0xd9c9a8, roughness:.85, metalness:.05 });
+const floorB = new THREE.MeshStandardMaterial({ color:0xcdbb97, roughness:.85, metalness:.05 });
+const doorMat = new THREE.MeshStandardMaterial({ color:0x6b4a2e, roughness:.7, metalness:.1 });
+const hoverMesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+  new THREE.MeshBasicMaterial({ color:0x44ff88, transparent:true, opacity:.35, depthWrite:false }));
+hoverMesh.position.y = 0.06; hoverMesh.visible = false; scene.add(hoverMesh);
+const selRing = new THREE.Mesh(new THREE.RingGeometry(0.55,0.68,32).rotateX(-Math.PI/2),
+  new THREE.MeshBasicMaterial({ color:0xffd166, side:THREE.DoubleSide }));
+selRing.position.y = 0.07; selRing.visible = false; scene.add(selRing);
+
+const selGlow = new THREE.PointLight(0xffd166, 0, 5);
+scene.add(selGlow);
+
+const labelGroup = new THREE.Group();
+labelGroup.visible = false;
+scene.add(labelGroup);
+
+const pathLines = new THREE.Group();
+pathLines.visible = false;
+scene.add(pathLines);
+
+let ghostFixture = null;
+function updateGhostFixture(kind, r, c) {
+  if (ghostFixture) {
+    scene.remove(ghostFixture);
+    ghostFixture = null;
+  }
+  if (!kind || kind === 'select' || kind === 'erase') return;
+
+  const K = KINDS[kind];
+  const mat = new THREE.MeshBasicMaterial({ color:K.color, transparent:true, opacity:0.4, depthWrite:false });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.88, K.h, 0.88), mat);
+  mesh.position.set(c+0.5, K.h/2, r+0.5);
+  scene.add(mesh);
+  ghostFixture = mesh;
+}
+
+function updatePathVisualization() {
+  pathLines.clear();
+  labelGroup.clear();
+  const s = S.sel;
+  if (!s || s.ref.dead) {
+    pathLines.visible = false;
+    labelGroup.visible = false;
+    return;
+  }
+
+  let path = [];
+  if (s.type === 'staff' && s.ref.npc && s.ref.npc.path && s.ref.npc.path.length > 0) {
+    path = [[s.ref.npc.r, s.ref.npc.c], ...s.ref.npc.path];
+  } else if (s.type === 'fix') {
+    for (const c of curStore().customers) {
+      if (c.target === s.ref && c.path && c.path.length > 0) {
+        path = [[c.r, c.c], ...c.path];
+        break;
+      }
+    }
+  }
+
+  if (path.length < 2) {
+    pathLines.visible = false;
+  } else {
+    const points = path.map(([r, c]) => new THREE.Vector3(c + 0.5, 0.15, r + 0.5));
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineBasicMaterial({ color:0x4cc9f0, linewidth:2 });
+    const line = new THREE.Line(geometry, material);
+    pathLines.add(line);
+    pathLines.visible = true;
+  }
+
+  if (s.type === 'fix') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(27, 38, 48, 0.8)';
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, 252, 60);
+    ctx.fillStyle = '#e8eef5';
+    ctx.font = 'bold 24px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(KINDS[s.ref.kind].name, 128, 32);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    const spriteMat = new THREE.SpriteMaterial({ map: texture, transparent: true });
+    const sprite = new THREE.Sprite(spriteMat);
+    sprite.position.copy(s.ref.mesh.position);
+    sprite.position.y += 1.5;
+    sprite.scale.set(2, 0.5, 1);
+    labelGroup.add(sprite);
+    labelGroup.visible = true;
+  } else {
+    labelGroup.visible = false;
+  }
+}
+
+function buildFloor(st) {
+  const baseMat = new THREE.MeshStandardMaterial({ color:0x5c4033, roughness:.9, metalness:.05 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(COLS+1, 0.15, ROWS+1), baseMat);
+  base.position.set(COLS/2, -0.2, ROWS/2);
+  base.receiveShadow = true;
+  st.group.add(base);
+
+  for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) {
+    const isDoor = st.door.r===r && st.door.c===c;
+    const heightVariation = (Math.sin(r * 0.5) + Math.cos(c * 0.5)) * 0.02;
+    const m = new THREE.Mesh(tileGeo, isDoor ? doorMat : ((r+c)%2 ? floorA : floorB));
+    m.position.set(c+0.5, -0.05 + heightVariation, r+0.5); m.receiveShadow = true;
+    m.userData.tile = [r,c];
+    st.group.add(m);
+  }
+
+  const plantMat = new THREE.MeshStandardMaterial({ color:0x2d5a27, roughness:.8, metalness:.05 });
+  const potMat = new THREE.MeshStandardMaterial({ color:0x8b4513, roughness:.7, metalness:.05 });
+  const plantPositions = [[0,0], [0,COLS-1], [ROWS-1,0], [ROWS-1,COLS-1], [Math.floor(ROWS/2),0], [Math.floor(ROWS/2),COLS-1]];
+  for (const [pr, pc] of plantPositions) {
+    if (pr < ROWS && pc < COLS && !(pr === st.door.r && pc === st.door.c)) {
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.2, 8), potMat);
+      pot.position.set(pc+0.5, 0.05, pr+0.5);
+      pot.castShadow = true;
+      const leaves = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.35, 5), plantMat);
+      leaves.position.y = 0.25;
+      leaves.castShadow = true;
+      pot.add(leaves);
+      st.group.add(pot);
+    }
+  }
+}
+
+function makeFigure(color, isMgr) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness:.6, metalness:.05 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.22,.26,.6,12), bodyMat);
+  body.position.y = .35; body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.17,16,12), new THREE.MeshStandardMaterial({ color:0xf1c7a0, roughness:.8 }));
+  head.position.y = .8; head.castShadow = true;
+  g.add(body, head);
+
+  const legMat = new THREE.MeshStandardMaterial({ color:0x333333, roughness:.7 });
+  const legGeo = new THREE.CylinderGeometry(.06,.06,.25,8);
+  const leg1 = new THREE.Mesh(legGeo, legMat);
+  leg1.position.set(-0.08, 0.05, 0);
+  const leg2 = new THREE.Mesh(legGeo, legMat);
+  leg2.position.set(0.08, 0.05, 0);
+  g.add(leg1, leg2);
+
+  const armMat = new THREE.MeshStandardMaterial({ color, roughness:.6, metalness:.05 });
+  const armGeo = new THREE.CylinderGeometry(.05,.05,.35,8);
+  const arm1 = new THREE.Mesh(armGeo, armMat);
+  arm1.position.set(-0.28, 0.45, 0);
+  arm1.rotation.z = Math.PI/4;
+  const arm2 = new THREE.Mesh(armGeo, armMat);
+  arm2.position.set(0.28, 0.45, 0);
+  arm2.rotation.z = -Math.PI/4;
+  g.add(arm1, arm2);
+
+  if (isMgr) {
+    const hat = new THREE.Mesh(new THREE.BoxGeometry(.42,.1,.42), new THREE.MeshStandardMaterial({ color:0x222222, roughness:.5 }));
+    hat.position.y = .98; g.add(hat);
+  }
+  return g;
+}
+
+const ANIMAL_COLORS = { goldfish:0xff8c42, hamster:0xc9a27e, puppy:0xffffff };
+const sphereGeo = new THREE.SphereGeometry(0.1, 8, 6);
+
+function makeFixture(st, kind, r, c) {
+  const K = KINDS[kind];
+  const mat = new THREE.MeshStandardMaterial({ color:K.color, roughness:.6, metalness:.1 });
+  const heightVariation = (Math.sin(r * 0.7) + Math.cos(c * 0.7)) * 0.03;
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.88, K.h, 0.88), mat);
+  mesh.position.set(c+0.5, K.h/2 + heightVariation, r+0.5);
+  mesh.castShadow = mesh.receiveShadow = true;
+
+  const detailGroup = new THREE.Group();
+  let animatedElement = null;
+  if (kind === 'shelf') {
+    const shelfMat = new THREE.MeshStandardMaterial({ color:0x8b7355, roughness:.7, metalness:.05 });
+    for (let i=0; i<3; i++) {
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.05, 0.8), shelfMat);
+      shelf.position.y = K.h * (0.2 + i * 0.3);
+      shelf.castShadow = true;
+      detailGroup.add(shelf);
+    }
+  } else if (kind === 'register') {
+    const regMat = new THREE.MeshStandardMaterial({ color:0x333333, roughness:.4, metalness:.3 });
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.05), new THREE.MeshStandardMaterial({ color:0x00ff88, emissive:0x00aa44, emissiveIntensity:0.3 }));
+    screen.position.set(0, 0.3, 0.35);
+    animatedElement = screen;
+    detailGroup.add(screen);
+  } else if (kind === 'habitat') {
+    const glassMat = new THREE.MeshStandardMaterial({ color:0x88ccff, transparent:true, opacity:.3, roughness:.1, metalness:.2 });
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.9, K.h, 0.9), glassMat);
+    glass.position.y = K.h/2;
+    detailGroup.add(glass);
+  } else if (kind === 'office') {
+    const deskMat = new THREE.MeshStandardMaterial({ color:0x5c4033, roughness:.6, metalness:.05 });
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.05, 0.4), deskMat);
+    desk.position.set(0, 0.3, 0.1);
+    desk.castShadow = true;
+    detailGroup.add(desk);
+  } else if (kind === 'storage') {
+    const boxMat = new THREE.MeshStandardMaterial({ color:0x8b4513, roughness:.8, metalness:.05 });
+    for (let i=0; i<2; i++) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.4, 0.35), boxMat);
+      box.position.set(i===0?-0.2:0.2, 0.3, 0);
+      box.castShadow = true;
+      detailGroup.add(box);
+    }
+  }
+  mesh.add(detailGroup);
+
+  const f = { kind, r, c, dead:false, mesh, mat, base:new THREE.Color(K.color),
+    qty:0, product:null, animals:[], species:null, care:100,
+    queue:[], current:null, staff:null, claim:null, visGroup:new THREE.Group(), animatedElement, sign:null };
+  mesh.userData.fix = f;
+  st.group.add(mesh, f.visGroup);
+  return f;
+}
+
+function refreshVisual(f) {
+  const K = KINDS[f.kind];
+  if (f.kind === 'shelf') {
+    f.mat.color.copy(f.base).lerp(new THREE.Color(0x6fd08c), (f.qty/K.cap)*0.6);
+  }
+  if (f.kind === 'habitat') {
+    f.visGroup.clear();
+    f.animals.forEach((a,i) => {
+      const m = new THREE.Mesh(sphereGeo, new THREE.MeshStandardMaterial({ color: ANIMAL_COLORS[a.sp] || 0xffffff }));
+      m.position.set(f.c+0.25+(i%3)*0.25, K.h+0.12, f.r+0.3+Math.floor(i/3)*0.4);
+      m.castShadow = true;
+      f.visGroup.add(m);
+    });
+  }
+}
+
+/* ================= STORES ================= */
+function makeStore(typeKey, name) {
+  const st = {
+    id: S.nid++, type: typeKey, name, rep: 50,
+    grid: Array.from({length:ROWS}, () => Array(COLS).fill(null)),
+    fix: [], inv: {}, orders: [], staff: [], customers: [],
+    spawnAcc: 0, autoT: 0, orderT: 0, lastDay: null, day: freshDay(),
+    door: { kind:'door', r:ROWS-1, c:Math.floor(COLS/2) },
+    group: new THREE.Group(),
+  };
+  st.grid[st.door.r][st.door.c] = st.door;
+  const T = STORE_TYPES[typeKey];
+  for (const p of T.products) st.inv[p.id] = 0;
+  for (const a of T.animals) st.inv[a.id] = 0;
+  buildFloor(st);
+  st.group.visible = false;
+  scene.add(st.group);
+  return st;
+}
+
+function walkable(st, r, c) {
+  if (r<0 || c<0 || r>=ROWS || c>=COLS) return false;
+  const f = st.grid[r][c];
+  return !f || f.kind === 'door';
+}
+
+function goalsFor(st, t) {
+  if (t.kind === 'door') return [[t.r, t.c]];
+  return DIRS.map(([dr,dc]) => [t.r+dr, t.c+dc]).filter(([r,c]) => walkable(st,r,c));
+}
+
+// BFS from npc tile to any goal tile; returns list of [r,c] steps or null
+function route(st, n, goals) {
+  if (!goals.length) return null;
+  const goalSet = new Set(goals.map(([r,c]) => r*COLS+c));
+  const start = n.r*COLS + n.c;
+  if (goalSet.has(start)) return [];
+  const prev = new Map([[start,-1]]);
+  const q = [start]; let found = -1;
+  for (let qi=0; qi<q.length; qi++) {
+    const k = q[qi];
+    if (goalSet.has(k)) { found = k; break; }
+    const r = Math.floor(k/COLS), c = k%COLS;
+    for (const [dr,dc] of DIRS) {
+      const nr=r+dr, nc=c+dc;
+      if (!walkable(st,nr,nc)) continue;
+      const nk = nr*COLS+nc;
+      if (prev.has(nk)) continue;
+      prev.set(nk,k); q.push(nk);
+    }
+  }
+  if (found < 0) return null;
+  const path = []; let k = found;
+  while (k !== start) { path.push([Math.floor(k/COLS), k%COLS]); k = prev.get(k); }
+  return path.reverse();
+}
+
+function go(st, n, target) {
+  const p = route(st, n, goalsFor(st, target));
+  if (p === null) return false;
+  n.path = p; return true;
+}
+
+function pathOK(st) {
+  const start = st.door.r*COLS + st.door.c;
+  const seen = new Set([start]); const q = [start];
+  for (let qi=0; qi<q.length; qi++) {
+    const k = q[qi], r = Math.floor(k/COLS), c = k%COLS;
+    for (const [dr,dc] of DIRS) {
+      const nr=r+dr, nc=c+dc;
+      if (!walkable(st,nr,nc)) continue;
+      const nk = nr*COLS+nc;
+      if (seen.has(nk)) continue;
+      seen.add(nk); q.push(nk);
+    }
+  }
+  return st.fix.every(f => goalsFor(st,f).some(([r,c]) => seen.has(r*COLS+c)));
+}
+
+function placeFixture(st, kind, r, c) {
+  if (r<0 || c<0 || r>=ROWS || c>=COLS) return;
+  if (st.grid[r][c]) return msg('That tile is occupied.');
+  const K = KINDS[kind];
+  if (S.cash < K.cost) return msg(`Need ${money(K.cost)} to build a ${K.name}.`);
+  if (st.fix.filter(f=>f.kind===kind).length >= K.max) return msg(`${K.name} limit reached (${K.max}).`);
+  const f = makeFixture(st, kind, r, c);
+  if (kind==='habitat') f.species = null;
+  st.grid[r][c] = f; st.fix.push(f);
+  if (!pathOK(st)) {
+    st.grid[r][c] = null; st.fix.pop(); st.group.remove(f.mesh, f.visGroup);
+    return msg('Blocked: every fixture needs a walkable route from the entrance.');
+  }
+  S.cash -= K.cost;
+  refreshVisual(f);
+  repathAll(st);
+  msg(`Built ${K.name} for ${money(K.cost)}.`);
+}
+
+function demolish(st, f) {
+  const K = KINDS[f.kind];
+  if (f.kind==='office' && managerOf(st)) return msg('Fire the manager before demolishing the office.');
+  if (f.staff) releaseTask(f.staff);
+  for (const s of st.staff) if (s.task && s.task.fix===f) releaseTask(s);
+  for (const c of [...st.customers]) if (c.target===f || c.reg===f) leaveNow(st,c);
+  if (f.kind==='habitat' && f.animals.length) msg(`${f.animals.length} animal(s) were lost in demolition.`);
+  spawnDebrisParticles(f.mesh.position.x, f.mesh.position.y, f.mesh.position.z, K.color);
+  f.dead = true;
+  st.grid[f.r][f.c] = null;
+  st.fix = st.fix.filter(x => x!==f);
+  f.mesh.clear();
+  st.group.remove(f.mesh, f.visGroup);
+  S.cash += Math.floor(K.cost/2);
+  if (S.sel && S.sel.ref===f) S.sel = null;
+  repathAll(st);
+  msg(`Demolished ${K.name} (+${money(K.cost/2)}).`);
+}
+
+function repathAll(st) {
+  for (const c of [...st.customers]) {
+    if (c.state==='shop' && c.target) { if (!go(st,c,c.target)) leaveNow(st,c); }
+    else if (c.state==='toReg' && c.reg) { if (!go(st,c,c.reg)) leaveNow(st,c); }
+    else if (c.state==='leave') { if (!go(st,c,st.door)) removeNPC(st,c); }
+  }
+  for (const s of st.staff) {
+    const t = s.task;
+    if (t && t.phase==='walk') {
+      const p = route(st, s.npc, goalsFor(st, t.fix));
+      if (p) s.npc.path = p; else releaseTask(s);
+    }
+  }
+}
+
+/* ================= NPCs ================= */
+function makeNPC(st, kind, color, isMgr) {
+  const n = { kind, st, r:st.door.r, c:st.door.c, x:st.door.c+.5, z:st.door.r+.5, path:[], speed:1.6,
+    mesh: makeFigure(color, isMgr), state:'idle', target:null, reg:null, item:null, timer:0 };
+  n.mesh.userData.npc = n;
+  n.mesh.position.set(n.x, 0, n.z);
+  st.group.add(n.mesh);
+  return n;
+}
+
+function removeNPC(st, n) {
+  st.group.remove(n.mesh);
+  st.customers = st.customers.filter(x => x!==n);
+}
+
+// Moves npc along its path. Returns true when the path is finished.
+function step(n, dist) {
+  if (!n.path.length) return true;
+  const [tr,tc] = n.path[0], tx = tc+.5, tz = tr+.5;
+  const dx = tx-n.x, dz = tz-n.z, d = Math.hypot(dx,dz);
+  if (d <= dist) { n.x = tx; n.z = tz; n.r = tr; n.c = tc; n.path.shift(); }
+  else { n.x += dx/d*dist; n.z += dz/d*dist; n.mesh.rotation.y = Math.atan2(dx,dz); }
+  n.mesh.position.set(n.x, 0, n.z);
+
+  const bobOffset = Math.sin(S.abs * 8) * 0.03;
+  n.mesh.position.y = bobOffset;
+
+  return n.path.length === 0;
+}
+
+/* ================= CUSTOMERS ================= */
+function spawnCustomer(st) {
+  const cands = []; let total = 0;
+  for (const f of st.fix) {
+    let w = 0;
+    if (f.kind==='shelf' && f.product && f.qty>0) w = itemDef(st,f.product).demand;
+    else if (f.kind==='habitat' && f.animals.length) w = itemDef(st,f.animals[0].sp).demand * 0.5;
+    if (w>0) { cands.push([f,w]); total += w; }
+  }
+  if (!cands.length) { st.day.lost++; st.rep = clamp(st.rep-0.3,0,100); return; }
+  let roll = Math.random()*total, target = cands[0][0];
+  for (const [f,w] of cands) { if ((roll-=w) <= 0) { target = f; break; } }
+  const c = makeNPC(st, 'customer', pick(CUST_COLORS));
+  c.speed = rnd(1.4, 2.0); c.target = target; c.state = 'shop';
+  c.pricePref = Math.random() < 0.3 ? 'cheap' : (Math.random() < 0.5 ? 'premium' : 'normal');
+  c.productPref = Math.random() < 0.4 ? itemDef(st, target.kind==='shelf'?target.product:target.animals[0].sp).id : null;
+  c.loyaltyId = Math.random() < 0.25 ? S.nextLoyaltyId++ : null;
+  if (c.loyaltyId && !S.loyalty[c.loyaltyId]) {
+    S.loyalty[c.loyaltyId] = { visits: 0, spent: 0, lastVisit: 0 };
+  }
+  if (c.loyaltyId) {
+    S.loyalty[c.loyaltyId].visits++;
+    S.loyalty[c.loyaltyId].lastVisit = S.day;
+  }
+  if (!go(st, c, target)) { removeNPC(st, c); return; }
+  st.customers.push(c);
+}
+
+function leaveNow(st, c) {
+  if (c.reg) {
+    c.reg.queue = c.reg.queue.filter(x => x!==c);
+    if (c.reg.current===c) c.reg.current = null;
+    c.reg = null;
+  }
+  c.target = null; c.state = 'leave';
+  if (!go(st, c, st.door)) removeNPC(st, c);
+}
+
+function tryBuy(st, c) {
+  const f = c.target; let item = null;
+  if (f.kind==='shelf' && f.qty>0 && f.product) {
+    const d = itemDef(st,f.product);
+    if (c.pricePref === 'cheap' && d.price > 12) { st.day.lost++; return leaveNow(st,c); }
+    if (c.pricePref === 'premium' && d.price < 15) { st.day.lost++; return leaveNow(st,c); }
+    if (c.productPref && c.productPref !== f.product) { st.day.lost++; return leaveNow(st,c); }
+    f.qty--;
+    item = { price:d.price, cost:d.cost, name:d.name };
+    refreshVisual(f);
+  } else if (f.kind==='habitat' && f.animals.length) {
+    const a = f.animals.shift(); const d = itemDef(st,a.sp);
+    if (c.pricePref === 'cheap' && d.price > 30) { st.day.lost++; return leaveNow(st,c); }
+    if (c.pricePref === 'premium' && d.price < 50) { st.day.lost++; return leaveNow(st,c); }
+    if (c.productPref && c.productPref !== a.sp) { st.day.lost++; return leaveNow(st,c); }
+    item = { price:d.price, cost:d.cost, name:d.name };
+    refreshVisual(f);
+  }
+  if (!item) { st.day.lost++; st.rep = clamp(st.rep-0.5,0,100); return leaveNow(st,c); }
+  const regs = st.fix.filter(x => x.kind==='register');
+  if (!regs.length) return leaveNow(st,c);
+  regs.sort((a,b) => (a.queue.length+(a.current?1:0)) - (b.queue.length+(b.current?1:0)));
+  c.item = item; c.reg = regs[0];
+  if (!go(st, c, c.reg)) return leaveNow(st,c);
+  c.state = 'toReg'; c.target = null;
+}
+
+function tickCustomer(st, c, sdt, gm) {
+  if (c.target && c.target.dead && (c.state==='shop' || c.state==='browse')) return leaveNow(st,c);
+  switch (c.state) {
+    case 'shop':
+      if (step(c, c.speed*sdt)) { c.state='browse'; c.timer = rnd(1.5,3.5); }
+      break;
+    case 'browse':
+      c.timer -= gm;
+      if (c.timer <= 0) tryBuy(st, c);
+      break;
+    case 'toReg':
+      if (!c.reg || c.reg.dead) return leaveNow(st,c);
+      if (step(c, c.speed*sdt)) { c.state='inQueue'; c.reg.queue.push(c); }
+      break;
+    case 'inQueue':
+      if (!c.reg || c.reg.dead) return leaveNow(st,c);
+      break;
+    case 'leave':
+      if (step(c, c.speed*sdt)) removeNPC(st, c);
+      break;
+  }
+}
+
+function checkoutMin(st, f) {
+  return f.staff ? 1.2 / staffEff(st, f.staff) : 2.5;
+}
+
+function pay(st, c) {
+  const reg = c.reg;
+  const waitTime = c.timer;
+  let finalPrice = c.item.price;
+  if (c.loyaltyId && S.loyalty[c.loyaltyId].visits >= 5) {
+    finalPrice = Math.round(c.item.price * 0.9);
+  }
+  S.cash += finalPrice;
+  st.day.rev += finalPrice; st.day.sales++;
+  st.rep = clamp(st.rep + 0.4, 0, 100);
+  if (c.loyaltyId) {
+    S.loyalty[c.loyaltyId].spent += finalPrice;
+  }
+  const rating = waitTime > 3 ? (waitTime > 6 ? 1 : 2) : (waitTime < 1 ? 5 : 4);
+  S.reviews.unshift({ day: S.day, rating, store: st.name, item: c.item.name });
+  if (S.reviews.length > 20) S.reviews.pop();
+  if (rating <= 2) {
+    msg(`Customer complaint: ${rating} star review for ${st.name} (${c.item.name}, wait ${waitTime.toFixed(1)}min)`);
+    st.rep = clamp(st.rep - 1, 0, 100);
+  } else if (rating >= 4) {
+    st.rep = clamp(st.rep + 0.5, 0, 100);
+  }
+  spawnMoneyParticle(reg.mesh.position.x, reg.mesh.position.z);
+  c.item = null;
+  reg.current = null; c.reg = null;
+  leaveNow(st, c);
+}
+
+function processRegisters(st, gm) {
+  for (const f of st.fix) {
+    if (f.kind!=='register') continue;
+    if (!f.current && f.queue.length) {
+      f.current = f.queue.shift();
+      f.current.state = 'paying';
+      f.current.timer = checkoutMin(st, f);
+    }
+    if (f.current) {
+      f.current.timer -= gm;
+      if (f.current.timer <= 0) pay(st, f.current);
+    }
+  }
+}
+
+/* ================= STAFF ================= */
+function staffEff(st, s) {
+  const m = managerOf(st);
+  return (0.6+0.4*s.skill/100) * (0.8+0.2*s.morale/100)
+       * (s.trait==='Fast' ? 1.1 : 1)
+       * (m && m!==s ? 1+m.skill/500 : 1);
+}
+
+function releaseTask(s) {
+  const t = s.task;
+  if (t && t.fix && !t.fix.dead) {
+    if (t.fix.claim===s) t.fix.claim = null;
+    if (t.fix.staff===s) t.fix.staff = null;
+  }
+  s.task = null;
+  if (s.npc) s.npc.path = [];
+}
+
+function assign(st, s, f, quiet=false) {
+  const fail = t => { if (!quiet) msg(t); return false; };
+  let kind;
+  if (s.role==='manager') return fail('The manager runs the office, not a station.');
+  if (s.role==='cashier') {
+    if (f.kind!=='register') return fail('Cashiers work at registers.');
+    if (f.staff && f.staff!==s) return fail('That register is already staffed.');
+    kind = 'checkout';
+  } else if (s.role==='stocker') {
+    if (f.kind!=='shelf') return fail('Stockers restock shelves.');
+    if (!f.product) return fail('Set a product on that shelf first.');
+    if (f.claim && f.claim!==s) return fail('That shelf is already being restocked.');
+    if (!st.fix.some(x=>x.kind==='storage')) return fail('Build a Storeroom to restock from.');
+    kind = 'restock';
+  } else {
+    if (f.kind!=='habitat') return fail('Caretakers tend habitats.');
+    if (!f.animals.length) return fail('That habitat is empty.');
+    if (f.claim && f.claim!==s) return fail('Someone is already tending that habitat.');
+    kind = 'feed';
+  }
+  const p = route(st, s.npc, goalsFor(st, f));
+  if (!p) return fail('No route to that fixture.');
+  releaseTask(s);
+  s.npc.path = p;
+  s.task = { kind, fix:f, phase:'walk', timer:0, dur: kind==='restock' ? 3 : 2 };
+  if (kind==='checkout') f.staff = s; else f.claim = s;
+  return true;
+}
+
+function taskText(s) {
+  const t = s.task;
+  if (!t) return 'Idle';
+  const what = { checkout:'Working register', restock:'Restocking shelf', feed:'Caring for animals' }[t.kind];
+  return t.phase==='walk' ? `Walking to ${t.kind==='checkout'?'register':'station'}` : what;
+}
+
+function finishTask(st, s) {
+  const t = s.task, f = t.fix, e = staffEff(st, s);
+  if (t.kind==='restock' && !f.dead && f.product && st.fix.some(x=>x.kind==='storage')) {
+    const d = itemDef(st, f.product);
+    const amt = Math.min(KINDS.shelf.cap - f.qty, st.inv[d.id], Math.round(6 + e*8));
+    if (amt > 0) { st.inv[d.id] -= amt; f.qty += amt; refreshVisual(f); }
+  }
+  if (t.kind==='feed' && !f.dead) {
+    const food = Math.min(f.animals.length, st.inv.food || 0);
+    st.inv.food = (st.inv.food||0) - food;
+    f.care = clamp(f.care + (food ? 45*e : 8), 0, 100);
+  }
+  releaseTask(s);
+}
+
+function tickStaff(st, s, sdt, gm) {
+  if (s.sickDays > 0) return;
+  const t = s.task;
+  if (t && t.fix.dead) { releaseTask(s); return; }
+  if (!t) { s.morale = clamp(s.morale + gm*0.02, 0, 100); return; }
+  if (t.phase==='walk') {
+    if (step(s.npc, s.npc.speed*sdt)) t.phase = t.kind==='checkout' ? 'stay' : 'work';
+    return;
+  }
+  if (t.phase==='work') {
+    t.timer += gm;
+    s.morale = clamp(s.morale - gm*0.02, 0, 100);
+    if (t.timer >= t.dur) finishTask(st, s);
+  }
+}
+
+function autoAssign(st) {
+  if (!managerOf(st)) return;
+  for (const s of st.staff) {
+    if (s.task || s.role==='manager' || s.sickDays > 0) continue;
+    if (s.role==='cashier') {
+      const f = st.fix.find(x => x.kind==='register' && !x.staff);
+      if (f) assign(st, s, f, true);
+    } else if (s.role==='stocker') {
+      const c = st.fix.filter(x => x.kind==='shelf' && x.product && !x.claim && x.qty < KINDS.shelf.cap*0.5 && st.inv[x.product]>0)
+                      .sort((a,b) => a.qty/KINDS.shelf.cap - b.qty/KINDS.shelf.cap)[0];
+      if (c) assign(st, s, c, true);
+    } else {
+      const c = st.fix.filter(x => x.kind==='habitat' && x.animals.length && !x.claim && x.care<65 && (st.inv.food||0)>0)
+                      .sort((a,b) => a.care-b.care)[0];
+      if (c) assign(st, s, c, true);
+    }
+  }
+}
+
+function makeCandidate(role) {
+  const R = ROLES[role];
+  const skill = Math.round(rnd(25, 95));
+  return {
+    id: S.nid++, name: `${pick(FIRST)} ${pick(LAST)}`, role, skill,
+    wage: Math.round(R.wage[0] + (R.wage[1]-R.wage[0])*skill/100 + rnd(-5,5)),
+    trait: pick(['Fast','Careful','Friendly','None']),
+    trainingLevel: 0, hasBenefits: false, sickDays: 0,
+  };
+}
+
+function postJob(role) {
+  if (S.cash < 100) return msg('Need $100 to post a job.');
+  S.cash -= 100;
+  for (let i=0;i<3;i++) S.market.push(makeCandidate(role));
+  while (S.market.length > 12) S.market.shift();
+  msg(`Posted a ${ROLES[role].name} job ($100). 3 applicants came in.`);
+}
+
+function hire(id) {
+  const st = curStore();
+  const i = S.market.findIndex(c => c.id===id);
+  if (i<0) return;
+  const cand = S.market[i];
+  if (st.staff.length >= MAX_STAFF) return msg(`Staff cap reached (${MAX_STAFF}).`);
+  const isMgr = cand.role==='manager';
+  if (isMgr && managerOf(st)) return msg('This store already has a manager.');
+  if (isMgr && !st.fix.some(x=>x.kind==='office')) return msg('Build a Manager Office first.');
+  const signing = cand.wage*2;
+  if (S.cash < signing) return msg(`Need ${money(signing)} for the signing bonus.`);
+  S.cash -= signing;
+  S.market.splice(i,1);
+  const npc = makeNPC(st, 'staff', ROLES[cand.role].color, isMgr);
+  if (isMgr) {
+    const off = st.fix.find(x=>x.kind==='office');
+    const adj = goalsFor(st, off)[0];
+    if (adj) { npc.r = adj[0]; npc.c = adj[1]; npc.x = adj[1]+.5; npc.z = adj[0]+.5; npc.mesh.position.set(npc.x,0,npc.z); }
+  }
+  const s = { id:cand.id, name:cand.name, role:cand.role, skill:cand.skill, wage:cand.wage,
+    trait:cand.trait, morale:80, npc, task:null, trainingLevel:0, hasBenefits: false, sickDays: 0 };
+  npc.staffRef = s;
+  st.staff.push(s);
+  msg(`Hired ${cand.name} as ${ROLES[cand.role].name}.`);
+  if (isMgr) msg('The manager will now auto-assign idle staff and order low stock.');
+}
+
+function fire(st, s) {
+  releaseTask(s);
+  removeNPC(st, s.npc);
+  st.staff = st.staff.filter(x=>x!==s);
+  if (S.sel && S.sel.ref===s) S.sel = null;
+  msg(`${s.name} was let go.`);
+}
+
+function trainStaff(st, s) {
+  if (S.cash < TRAINING_COST) return msg(`Need ${money(TRAINING_COST)} for training.`);
+  if (s.skill >= 100) return msg(`${s.name} is already at max skill.`);
+  S.cash -= TRAINING_COST;
+  s.trainingLevel++;
+  const skillGain = Math.round(rnd(3, 8));
+  s.skill = Math.min(100, s.skill + skillGain);
+  s.wage = Math.round(s.wage + skillGain * 0.5);
+  msg(`${s.name} completed training. Skill +${skillGain} (now ${s.skill}). Wage increased.`);
+}
+
+function promoteStaff(st, s, newRole) {
+  const R = ROLES[newRole];
+  if (s.role === newRole) return msg(`${s.name} is already a ${R.name}.`);
+  if (newRole === 'manager') {
+    if (managerOf(st)) return msg('This store already has a manager.');
+    if (!st.fix.some(x=>x.kind==='office')) return msg('Build a Manager Office first.');
+    if (s.skill < 75) return msg('Need skill 75+ to become a manager.');
+  } else if (newRole === 'cashier') {
+    if (s.skill < 50) return msg('Need skill 50+ to become a cashier.');
+  }
+  const oldRole = s.role;
+  releaseTask(s);
+  s.role = newRole;
+  s.wage = Math.round(R.wage[0] + (R.wage[1]-R.wage[0])*s.skill/100);
+  if (newRole === 'manager') {
+    const hat = new THREE.Mesh(new THREE.BoxGeometry(.42,.1,.42), new THREE.MeshStandardMaterial({ color:0x222222, roughness:.5 }));
+    hat.position.y = .98;
+    s.npc.mesh.add(hat);
+  }
+  msg(`${s.name} promoted from ${ROLES[oldRole].name} to ${R.name}!`);
+}
+
+/* ================= SUPPLY ================= */
+function order(st, id, qty, quiet=false) {
+  const d = itemDef(st, id); const cost = d.cost*qty;
+  if (S.cash < cost) return quiet ? null : msg(`Need ${money(cost)} to order ${d.name}.`);
+  S.cash -= cost; st.day.cogs += cost;
+  st.orders.push({ id, qty, arrive: S.abs + 240 });
+  if (!quiet) msg(`Ordered ${qty} ${d.name} (${money(cost)}), arriving in 4 hours.`);
+}
+
+function takeLoan(amount) {
+  if (S.loans.length >= 3) return msg('Maximum 3 active loans.');
+  const interestRate = 0.05;
+  const dailyPayment = Math.round(amount * interestRate / 30);
+  const totalPayments = 30;
+  S.loans.push({ amount, dailyPayment, remaining: totalPayments, totalOwed: amount * (1 + interestRate) });
+  S.cash += amount;
+  msg(`Borrowed ${money(amount)} at 5% interest. Daily payment: ${money(dailyPayment)} for 30 days.`);
+}
+
+function payLoans() {
+  for (let i = S.loans.length - 1; i >= 0; i--) {
+    const loan = S.loans[i];
+    S.cash -= loan.dailyPayment;
+    loan.remaining--;
+    if (loan.remaining <= 0) {
+      S.loans.splice(i, 1);
+      msg(`Loan paid off!`);
+    }
+  }
+}
+
+/* ================= HABITATS ================= */
+function habitatTick(st, f, gm) {
+  f.care = clamp(f.care - gm*0.5, 0, 100);
+  for (let i=f.animals.length-1; i>=0; i--) {
+    const a = f.animals[i];
+    if (f.care < 25) a.health -= gm*2.5;
+    else if (f.care > 60) a.health = Math.min(100, a.health + gm*0.4);
+    if (a.health <= 0) {
+      f.animals.splice(i,1);
+      st.rep = clamp(st.rep-4, 0, 100); st.day.deaths++;
+      msg(`A ${itemDef(st,a.sp).name} died at ${st.name} from neglect.`);
+      refreshVisual(f);
+    }
+  }
+}
+
+/* ================= SIM ================= */
+function simStore(st, sdt, gm) {
+  const openNow = S.min >= OPEN*60 && S.min < CLOSE*60;
+  for (let i=st.orders.length-1; i>=0; i--) {
+    const o = st.orders[i];
+    if (S.abs >= o.arrive && st.fix.some(x=>x.kind==='storage')) {
+      st.inv[o.id] += o.qty;
+      msg(`${o.qty} ${itemDef(st,o.id).name} delivered to ${st.name}.`);
+      st.orders.splice(i,1);
+    }
+  }
+  if (openNow && st.fix.some(x=>x.kind==='register')) {
+    st.spawnAcc += gm/9 * (st.rep/50) * hourFactor(S.min);
+    while (st.spawnAcc >= 1) {
+      st.spawnAcc -= 1;
+      if (st.customers.length < 18) spawnCustomer(st);
+    }
+  }
+  processRegisters(st, gm);
+  for (const c of [...st.customers]) tickCustomer(st, c, sdt, gm);
+  for (const s of [...st.staff]) tickStaff(st, s, sdt, gm);
+  for (const f of [...st.fix]) if (f.kind==='habitat') habitatTick(st, f, gm);
+  st.autoT += gm;
+  if (st.autoT >= 1) { st.autoT = 0; autoAssign(st); }
+  if (managerOf(st)) {
+    st.orderT += gm;
+    if (st.orderT >= 60) {
+      st.orderT = 0;
+      const T = STORE_TYPES[st.type];
+      const usedProducts = new Set(st.fix.filter(f=>f.kind==='shelf' && f.product).map(f=>f.product));
+      if (st.fix.some(f=>f.kind==='habitat')) usedProducts.add('food');
+      const usedAnimals = new Set(st.fix.filter(f=>f.kind==='habitat' && f.species).map(f=>f.species));
+      for (const d of T.products) if (usedProducts.has(d.id)) reorder(st, d.id, 15, 8);
+      for (const d of T.animals) if (usedAnimals.has(d.id)) reorder(st, d.id, 3, 2);
+    }
+  }
+}
+
+function reorder(st, id, qty, threshold) {
+  if (st.inv[id] >= threshold || st.orders.some(o=>o.id===id)) return;
+  order(st, id, qty, true);
+}
+
+function simulate(sdt) {
+  const gm = sdt * MIN_PER_SEC;
+  S.abs += gm;
+  if (S.min < CLOSE*60) S.min = Math.min(CLOSE*60, S.min + gm);
+  for (const st of S.stores) simStore(st, sdt, gm);
+  if (S.min >= CLOSE*60 && S.stores.every(st => st.customers.length===0)) endDay();
+}
+
+function endDay() {
+  const lines = [];
+  payLoans();
+  const taxRate = 0.08;
+  let totalTax = 0;
+  for (const st of S.stores) {
+    let sickCount = 0;
+    st.staff.forEach(s => {
+      if (Math.random() < 0.08 && !s.hasBenefits) {
+        s.sickDays = 1;
+        sickCount++;
+        msg(`${s.name} called in sick today.`);
+      }
+      if (s.sickDays > 0) {
+        s.sickDays--;
+        releaseTask(s);
+      }
+    });
+    const wages = st.staff.reduce((a,s)=>a+(s.sickDays>0?Math.round(s.wage*0.5):s.wage), 0);
+    const profit = st.day.rev - st.day.cogs - wages - RENT - UTIL;
+    const tax = Math.max(0, Math.round(profit * taxRate));
+    totalTax += tax;
+    S.cash -= wages + RENT + UTIL + tax;
+    S.totalRev += st.day.rev;
+    S.totalProfit += profit - tax;
+    st.lastDay = { ...st.day, wages, profit, sickCount, tax };
+    lines.push(`<b>${esc(st.name)}</b>: ${st.day.sales} sales, revenue ${money(st.day.rev)}, purchases ${money(st.day.cogs)}, wages ${money(wages)}, rent+util ${money(RENT+UTIL)}, tax ${money(tax)}, <b>profit ${money(profit - tax)}</b>, rep ${st.rep.toFixed(0)}, lost ${st.day.lost}, deaths ${st.day.deaths}${sickCount>0?`, sick: ${sickCount}`:''}`);
+    st.day = freshDay();
+    st.staff.forEach(s => {
+      s.morale = clamp(s.morale+5, 0, 100);
+      if (s.sickDays > 0) s.morale = clamp(s.morale-10, 0, 100);
+    });
+  }
+  if (S.investments > 0) {
+    const interest = Math.round(S.investments * 0.002);
+    S.cash += interest;
+    msg(`Investment interest: ${money(interest)}`);
+  }
+  const endedDay = S.day;
+  S.day++; S.min = OPEN*60; S.paused = true;
+  if (S.cash < -2000) {
+    S.over = true;
+    return showModal(`<h3>Bankrupt</h3>Cash fell below -$2,000 after day ${endedDay}. Reload the page to start over.`, null);
+  }
+  showModal(`<h3>End of day ${endedDay}</h3>${lines.join('<br><br>')}<p>Cash: <b>${money(S.cash)}</b></p>`, 'Open day ' + S.day, () => { S.paused = false; });
+}
+
+function showModal(html, btn, cb) {
+  $('#modalBox').innerHTML = html + (btn ? `<br><br><button id="mOk">${esc(btn)}</button>` : '');
+  $('#modal').style.display = 'flex';
+  if (btn) $('#mOk').onclick = () => { $('#modal').style.display = 'none'; cb && cb(); renderSide(); };
+}
+
+/* ================= ACTIONS ================= */
+function switchStore(i) {
+  S.active = i;
+  S.stores.forEach((s,j) => s.group.visible = j===i);
+  S.sel = null;
+  camTarget.set(COLS/2, 0, ROWS/2);
+  renderSide();
+}
+
+function act(name, id, val) {
+  const st = curStore();
+  switch (name) {
+    case 'tool': S.tool = id; renderLeft(); updateGhostFixture(null, 0, 0); break;
+    case 'tab': S.tab = id; break;
+    case 'speed': S.speed = +id; S.paused = false; break;
+    case 'pause': S.paused = !S.paused; break;
+    case 'cammode': toggleCameraMode(); break;
+    case 'addsign': {
+      const f = S.sel && S.sel.ref;
+      if (!f || f.sign) break;
+      if (S.cash < KINDS.sign.cost) return msg(`Need ${money(KINDS.sign.cost)} for a sign.`);
+      S.cash -= KINDS.sign.cost;
+      const signGeo = new THREE.BoxGeometry(0.3, 0.15, 0.05);
+      const signMat = new THREE.MeshStandardMaterial({ color:KINDS.sign.color, roughness:.5, metalness:.1 });
+      const sign = new THREE.Mesh(signGeo, signMat);
+      sign.position.set(0, KINDS[f.kind].h/2 + 0.3, 0.45);
+      sign.castShadow = true;
+      f.mesh.add(sign);
+      f.sign = sign;
+      msg(`Added wall sign to ${KINDS[f.kind].name}.`);
+      break;
+    }
+    case 'removesign': {
+      const f = S.sel && S.sel.ref;
+      if (!f || !f.sign) break;
+      f.mesh.remove(f.sign);
+      f.sign = null;
+      S.cash += Math.floor(KINDS.sign.cost/2);
+      msg(`Removed sign (+${money(KINDS.sign.cost/2)}).`);
+      break;
+    }
+    case 'post': postJob(id); break;
+    case 'hire': hire(+id); break;
+    case 'fire': { const s = st.staff.find(x=>x.id===+id); if (s) fire(st, s); break; }
+    case 'train': { const s = st.staff.find(x=>x.id===+id); if (s) trainStaff(st, s); break; }
+    case 'promote': { const s = st.staff.find(x=>x.id===+id); if (s) promoteStaff(st, s, val); break; }
+    case 'benefits': { const s = st.staff.find(x=>x.id===+id); if (s) { s.hasBenefits = !s.hasBenefits; s.wage += s.hasBenefits ? 25 : -25; s.morale = clamp(s.morale + (s.hasBenefits?15:-15), 0, 100); msg(`${s.name} benefits ${s.hasBenefits?'added':'removed'}. Wage ${s.hasBenefits?'+':'-'}$25/day, morale ${s.hasBenefits?'+':'-'}15.`); } break; }
+    case 'selstaff': { const s = st.staff.find(x=>x.id===+id); if (s) S.sel = { type:'staff', ref:s }; S.tab='sel'; break; }
+    case 'order': { const q = isAnimal(st,id) ? 3 : 15; order(st, id, q); break; }
+    case 'switch': switchStore(+id); break;
+    case 'loan': takeLoan(+id); break;
+    case 'invest': { const amt = +id; if (S.cash >= amt) { S.cash -= amt; S.investments += amt; msg(`Invested ${money(amt)}.`); } else msg(`Need ${money(amt)} to invest.`); break; }
+    case 'openstore': {
+      if (S.cash < STORE_COST) return msg(`Need ${money(STORE_COST)} to open a new store.`);
+      S.cash -= STORE_COST;
+      const ns = makeStore('pet', `Paws & Claws #${S.stores.length+1}`);
+      S.stores.push(ns); msg(`Opened ${ns.name} for ${money(STORE_COST)}.`);
+      switchStore(S.stores.length-1);
+      break;
+    }
+    case 'setprod': {
+      const f = S.sel && S.sel.ref;
+      if (!f || f.kind!=='shelf') break;
+      if (f.product) st.inv[f.product] += f.qty;
+      f.product = val || null; f.qty = 0; refreshVisual(f);
+      break;
+    }
+    case 'setspecies': { const f = S.sel && S.sel.ref; if (f && f.kind==='habitat') f.species = val || null; break; }
+    case 'addanimal': {
+      const f = S.sel && S.sel.ref;
+      if (!f || f.kind!=='habitat') break;
+      if (!f.species) return msg('Pick a species first.');
+      if (f.animals.length >= KINDS.habitat.cap) return msg('Habitat is full.');
+      if (st.inv[f.species] < 1) return msg(`No ${itemDef(st,f.species).name} in the storeroom. Order some in Supply.`);
+      st.inv[f.species]--;
+      f.animals.push({ sp:f.species, health:100 });
+      refreshVisual(f);
+      break;
+    }
+    case 'unstaff': { const f = S.sel && S.sel.ref; if (f && f.staff) releaseTask(f.staff); break; }
+    case 'demolish': { const f = S.sel && S.sel.ref; if (f) { demolish(st, f); } break; }
+  }
+  renderSide(true);
+  renderTop();
+}
+
+/* ================= UI ================= */
+const sideEl = $('#side');
+let sideHover = false;
+sideEl.addEventListener('mouseenter', () => sideHover = true);
+sideEl.addEventListener('mouseleave', () => sideHover = false);
+
+function buildTop() {
+  $('#top').innerHTML = `
+    <span>Cash <b id="tCash"></b></span>
+    <span>Day <b id="tDay"></b></span>
+    <span id="tClock"></span>
+    <span id="tStore"></span>
+    <span style="margin-left:auto"></span>
+    <button data-act="cammode" id="bCamMode">Ortho</button>
+    <button data-act="pause" id="bPause">Pause</button>
+    <button data-act="speed" data-id="1" class="sp">1x</button>
+    <button data-act="speed" data-id="2" class="sp">2x</button>
+    <button data-act="speed" data-id="4" class="sp">4x</button>`;
+}
+
+function renderTop() {
+  const st = curStore();
+  $('#tCash').textContent = money(S.cash);
+  $('#tDay').textContent = S.day;
+  $('#tClock').textContent = clock(S.min);
+  $('#tStore').textContent = st ? `${st.name} · rep ${st.rep.toFixed(0)}` : '';
+  $('#bPause').textContent = S.paused ? 'Resume' : 'Pause';
+  $('#bCamMode').textContent = usePerspective ? 'Persp' : 'Ortho';
+  document.querySelectorAll('.sp').forEach(b => b.classList.toggle('on', !S.paused && +b.dataset.id===S.speed));
+}
+
+const TOOLS = [['select','Select / Inspect']].concat(Object.entries(KINDS).filter(([k]) => k !== 'sign').map(([k,v]) => [k, `${v.name} (${money(v.cost)})`]))
+  .concat([['erase','Demolish tool']]);
+function renderLeft() {
+  $('#left').innerHTML = `<h4>Build</h4>` + TOOLS.map(([k,n]) =>
+    `<button data-act="tool" data-id="${k}" class="${S.tool===k?'on':''}" style="display:block;width:100%;text-align:left">${esc(n)}</button>`).join('') +
+    `<hr><div class="muted" style="font-size:12px">Build a Register, Storeroom and Manager Office, then hire staff. Customers need a register to buy anything.</div>`;
+}
+
+function taskName(f) { return f ? f.name : ''; }
+
+function selTab(st) {
+  const s = S.sel;
+  if (!s || s.ref.dead) return '<p class="muted">Click a fixture or staff member on the map. Use the build palette on the left to place things.</p>';
+  if (s.type==='staff') {
+    const x = s.ref;
+    return `<h4>${esc(x.name)} · ${ROLES[x.role].name}</h4>
+      Skill ${x.skill} · Wage ${money(x.wage)}/day · ${x.trait}
+      <div class="bar"><i style="width:${x.morale}%"></i></div> Morale ${Math.round(x.morale)}
+      <div class="card">Task: ${taskText(x)}</div>
+      ${x.role==='manager' ? '<p class="muted">The manager auto-assigns idle staff and orders low stock.</p>' : '<p class="muted">Click a matching fixture on the map to assign this person.</p>'}
+      <button data-act="fire" data-id="${x.id}">Fire</button>`;
+  }
+  const f = s.ref, K = KINDS[f.kind];
+  let h = `<h4>${K.name}</h4><span class="muted">Tile ${f.c}, ${f.r}</span><br>`;
+  if (f.kind==='shelf') {
+    const opts = STORE_TYPES[st.type].products.map(p => `<option value="${p.id}" ${f.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
+    h += `<label>Product <select data-act="setprod"><option value="">— none —</option>${opts}</select></label>
+      <div class="row"><span>Stock ${f.qty}/${K.cap}</span></div>
+      <div class="bar"><i style="width:${f.qty/K.cap*100}%"></i></div>
+      ${f.product ? `<span class="muted">Storeroom: ${st.inv[f.product]}</span>` : ''}`;
+  }
+  if (f.kind==='habitat') {
+    const opts = STORE_TYPES[st.type].animals.map(a => `<option value="${a.id}" ${f.species===a.id?'selected':''}>${esc(a.name)}</option>`).join('');
+    h += `<label>Species <select data-act="setspecies"><option value="">— none —</option>${opts}</select></label>
+      <div>Animals ${f.animals.length}/${K.cap}</div>
+      ${f.animals.map(a=>`<div class="muted" style="font-size:12px">${esc(itemDef(st,a.sp).name)} · health ${Math.round(a.health)}</div>`).join('')}
+      <div class="row"><span>Care ${Math.round(f.care)}</span></div>
+      <div class="bar"><i style="width:${f.care}%;background:${f.care<30?'#e76f51':'#4cc9f0'}"></i></div>
+      <button data-act="addanimal">Add 1 from storeroom${f.species ? ` (${st.inv[f.species]||0})` : ''}</button>`;
+  }
+  if (f.kind==='register') {
+    h += `<div>Cashier: ${f.staff ? esc(f.staff.name) : '<span class="muted">none (hire a cashier)</span>'}</div>
+      <div>Queue: ${f.queue.length + (f.current?1:0)}</div>
+      ${f.staff ? '<button data-act="unstaff">Unstaff</button>' : ''}`;
+  }
+  if (f.kind==='office') h += `<p class="muted">Home of the store manager. Required to hire a manager.</p>`;
+  if (f.kind==='storage') h += `<p class="muted">Deliveries and restocking go through here.</p>`;
+  h += `<hr>${!f.sign ? `<button data-act="addsign">Add Wall Sign (${money(KINDS.sign.cost)})</button>` : `<button data-act="removesign">Remove Sign (+${money(KINDS.sign.cost/2)})</button>}`;
+  h += `<button data-act="demolish">Demolish (refund ${money(K.cost/2)})</button>`;
+  return h;
+}
+
+function staffTab(st) {
+  const m = managerOf(st);
+  let h = `<p class="muted">${m ? `Manager: ${esc(m.name)}` : 'No manager: idle staff wait for manual assignment.'} · ${st.staff.length}/${MAX_STAFF} staff</p>`;
+  if (!st.staff.length) h += '<p class="muted">No staff yet. Post a job in Hiring.</p>';
+  for (const s of st.staff) {
+    h += `<div class="card"><div class="row"><b>${esc(s.name)}</b><span class="muted">${ROLES[s.role].name}</span></div>
+      Skill ${s.skill} · ${money(s.wage)}/day · Training Lv${s.trainingLevel}<br><span class="muted">${taskText(s)}</span><br>`;
+    if (s.sickDays > 0) h += `<span class="muted" style="color:#e76f51">Sick today (50% pay)</span><br>`;
+    if (s.role === 'stocker' && s.skill >= 50) {
+      h += `<button data-act="promote" data-id="${s.id}" data-val="cashier">Promote to Cashier</button> `;
+    }
+    if ((s.role === 'cashier' || s.role === 'stocker') && s.skill >= 75 && !managerOf(st)) {
+      h += `<button data-act="promote" data-id="${s.id}" data-val="manager">Promote to Manager</button> `;
+    }
+    h += `<button data-act="selstaff" data-id="${s.id}">Select</button>
+      <button data-act="train" data-id="${s.id}">Train (${money(TRAINING_COST)})</button>
+      <button data-act="benefits" data-id="${s.id}">${s.hasBenefits?'Cancel':'Add'} Benefits ($25/day)</button>
+      <button data-act="fire" data-id="${s.id}">Fire</button></div>`;
+  }
+  return h;
+}
+
+function hireTab(st) {
+  let h = `<div>Post a job ($100 each):</div>` + Object.keys(ROLES).map(r =>
+    `<button data-act="post" data-id="${r}">${ROLES[r].name}</button>`).join('') + '<hr>';
+  if (!S.market.length) h += '<p class="muted">No applicants. Post a job to get candidates.</p>';
+  for (const c of S.market) {
+    h += `<div class="card"><div class="row"><b>${esc(c.name)}</b><span>${ROLES[c.role].name}</span></div>
+      Skill ${c.skill} · Wage ${money(c.wage)}/day · Trait: ${c.trait}<br>
+      <span class="muted">Signing bonus ${money(c.wage*2)}</span><br>
+      <button data-act="hire" data-id="${c.id}">Hire</button></div>`;
+  }
+  h += `<p class="muted" style="font-size:12px">Hiring for: ${esc(st.name)}. A manager needs a Manager Office.</p>`;
+  return h;
+}
+
+function supplyTab(st) {
+  const T = STORE_TYPES[st.type];
+  let h = '<p class="muted">Order stock from suppliers. Deliveries need a Storeroom.</p>';
+  for (const d of [...T.products, ...T.animals]) {
+    const an = isAnimal(st, d.id), q = an ? 3 : 15;
+    h += `<div class="row"><span>${esc(d.name)} <span class="muted">(${st.inv[d.id]} in storeroom)</span></span>
+      <button data-act="order" data-id="${d.id}">Order ${q} · ${money(d.cost*q)}</button></div>`;
+  }
+  if (st.orders.length) {
+    h += '<hr><b>Pending</b>';
+    for (const o of st.orders) h += `<div class="muted">${o.qty} × ${esc(itemDef(st,o.id).name)} · arrives in ${Math.max(0,Math.ceil(o.arrive - S.abs))} min</div>`;
+  }
+  return h;
+}
+
+function storesTab(st) {
+  let h = '<h4>Your stores</h4>';
+  S.stores.forEach((s,i) => {
+    h += `<div class="row"><span>${i===S.active?'<b>▶</b> ':''}${esc(s.name)} <span class="muted">· ${s.staff.length} staff</span></span>
+      <button data-act="switch" data-id="${i}" ${i===S.active?'disabled':''}>Go</button></div>`;
+  });
+  h += `<hr><h4>Expand</h4>
+    <div class="card"><div class="row"><span>New Pet Store</span><span>${money(STORE_COST)}</span></div>
+    <button data-act="openstore">Open</button></div>`;
+  for (const [k,T] of Object.entries(STORE_TYPES)) {
+    if (T.available || k==='pet') continue;
+    h += `<div class="card muted"><div class="row"><span>${T.name}</span><span>coming soon</span></div></div>`;
+  }
+  return h;
+}
+
+function finTab(st) {
+  const d = st.day;
+  let h = `<h4>Today so far · ${esc(st.name)}</h4>
+    Sales ${d.sales} · Revenue ${money(d.rev)}<br>
+    Purchases ${money(d.cogs)} · Lost sales ${d.lost} · Deaths ${d.deaths}<hr>
+    <h4>Cash & overhead</h4>
+    Cash on hand: <b>${money(S.cash)}</b><br>
+    Daily overhead per store: rent ${money(RENT)}, utilities ${money(UTIL)}, wages per staff.<hr>`;
+  if (st.lastDay) {
+    const L = st.lastDay;
+    h += `<h4>Last day</h4>Revenue ${money(L.rev)} · Profit <b>${money(L.profit)}</b>`;
+  }
+  h += `<hr><h4>Banking</h4>
+    <button data-act="loan" data-id="1000">Loan $1,000</button>
+    <button data-act="loan" data-id="5000">Loan $5,000</button>
+    <button data-act="invest" data-id="1000">Invest $1,000</button>
+    <button data-act="invest" data-id="5000">Invest $5,000</button>
+    <p class="muted">Invested: ${money(S.investments)} (0.2% daily interest)</p>`;
+  if (S.loans.length) {
+    h += `<hr><b>Active Loans</b>`;
+    for (const l of S.loans) {
+      h += `<div class="muted">${money(l.amount)} · ${money(l.dailyPayment)}/day · ${l.remaining} days left</div>`;
+    }
+  }
+  h += `<hr><h4>Company Stats</h4>
+    Total Revenue: ${money(S.totalRev)}<br>
+    Total Profit: ${money(S.totalProfit)}<br>
+    Profit Margin: ${S.totalRev>0?((S.totalProfit/S.totalRev)*100).toFixed(1):0}%`;
+  return h;
+}
+
+function reviewsTab(st) {
+  let h = `<h4>Recent Reviews</h4>`;
+  if (!S.reviews.length) h += '<p class="muted">No reviews yet.</p>';
+  for (const r of S.reviews.slice(0, 10)) {
+    const stars = '★'.repeat(r.rating) + '☆'.repeat(5-r.rating);
+    h += `<div class="card"><div class="row"><span>${stars}</span><span class="muted">D${r.day}</span></div>
+      <span class="muted">${esc(r.store)} · ${esc(r.item)}</span></div>`;
+  }
+  h += `<hr><h4>Loyalty Program</h4><p class="muted">${Object.keys(S.loyalty).length} loyal customers (5+ visits get 10% discount)</p>`;
+  return h;
+}
+
+function renderSide(force) {
+  if (!force && sideHover) return;
+  const st = curStore();
+  if (!st) return;
+  const tabs = [['sel','Selected'],['staff','Staff'],['hire','Hiring'],['supply','Supply'],['stores','Stores'],['fin','Finance'],['reviews','Reviews']];
+  const body = { sel:selTab, staff:staffTab, hire:hireTab, supply:supplyTab, stores:storesTab, fin:finTab, reviews:reviewsTab }[S.tab](st);
+  sideEl.innerHTML = `<div>${tabs.map(([k,n]) => `<button data-act="tab" data-id="${k}" class="${S.tab===k?'on':''}">${n}</button>`).join('')}</div><hr>${body}`;
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b && !b.matches('select')) act(b.dataset.act, b.dataset.id, b.dataset.val);
+});
+document.addEventListener('change', e => {
+  if (e.target.matches('select[data-act]')) act(e.target.dataset.act, null, e.target.value);
+});
+
+/* ================= INPUT ================= */
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0,1,0), 0);
+const groundHit = new THREE.Vector3();
+
+function setRay(e) {
+  mouse.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1);
+  ray.setFromCamera(mouse, cam);
+}
+function tileAt(e) {
+  setRay(e);
+  if (!ray.ray.intersectPlane(groundPlane, groundHit)) return null;
+  return [Math.floor(groundHit.z), Math.floor(groundHit.x)];
+}
+function pickObj(e) {
+  setRay(e);
+  for (const h of ray.intersectObjects(curStore().group.children, true)) {
+    let o = h.object;
+    while (o) {
+      if (o.userData.fix) return { type:'fix', ref:o.userData.fix };
+      if (o.userData.npc && o.userData.npc.staffRef) return { type:'staff', ref:o.userData.npc.staffRef };
+      o = o.parent;
+    }
+  }
+  return null;
+}
+
+const canvas = renderer.domElement;
+let dragging = false, rotating = false, lastX = 0, lastY = 0;
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  if (e.button===1) { dragging = true; lastX = e.clientX; lastY = e.clientY; }
+  if (e.button===2) { rotating = true; lastX = e.clientX; lastY = e.clientY; }
+});
+addEventListener('pointerup', () => { dragging = false; rotating = false; });
+canvas.addEventListener('pointermove', e => {
+  if (dragging) {
+    const k = zoom / innerHeight;
+    camTarget.x -= (e.clientX-lastX)*k*0.8 + (e.clientY-lastY)*k*0.8;
+    camTarget.z -= -(e.clientX-lastX)*k*0.8 + (e.clientY-lastY)*k*0.8;
+    lastX = e.clientX; lastY = e.clientY;
+    return;
+  }
+  if (rotating) {
+    camAngle += (e.clientX - lastX) * 0.005;
+    camAngle = clamp(camAngle, 0, Math.PI/2);
+    updateCameraOffset();
+    lastX = e.clientX; lastY = e.clientY;
+    return;
+  }
+  const t = tileAt(e);
+  const st = curStore();
+  if (!t || S.tool==='select' || S.tool==='erase' || !st) {
+    hoverMesh.visible = false;
+    updateGhostFixture(null, 0, 0);
+    return;
+  }
+  const [r,c] = t;
+  hoverMesh.visible = r>=0 && c>=0 && r<ROWS && c<COLS;
+  hoverMesh.position.set(c+.5, 0.06, r+.5);
+  const ok = !st.grid[r][c] && S.cash >= KINDS[S.tool].cost;
+  hoverMesh.material.color.set(ok ? 0x44ff88 : 0xff5555);
+  updateGhostFixture(S.tool, r, c);
+});
+canvas.addEventListener('wheel', e => {
+  if (usePerspective) {
+    targetDist = clamp(targetDist + e.deltaY * 0.02, 8, 30);
+  } else {
+    targetZoom = clamp(targetZoom * (1 + e.deltaY*0.001), 6, 22);
+  }
+}, { passive:true });
+
+canvas.addEventListener('click', e => {
+  if (S.over) return;
+  const st = curStore();
+  const hit = pickObj(e);
+
+  if (S.tool !== 'select') {
+    const t = tileAt(e); if (!t) return;
+    const [r,c] = t;
+    if (S.tool==='erase') {
+      if (hit && hit.type==='fix') demolish(st, hit.ref);
+      else msg('Nothing to demolish there.');
+    } else {
+      placeFixture(st, S.tool, r, c);
+    }
+    renderSide(true); renderTop();
+    return;
+  }
+
+  if (hit) {
+    if (hit.type==='staff') S.sel = { type:'staff', ref:hit.ref };
+    else if (S.sel && S.sel.type==='staff') {
+      assign(st, S.sel.ref, hit.ref);
+      S.tab = 'sel';
+    } else S.sel = { type:'fix', ref:hit.ref };
+  } else {
+    const t = tileAt(e);
+    if (S.sel && S.sel.type==='staff' && t && t[0]>=0 && t[1]>=0 && t[0]<ROWS && t[1]<COLS && st.grid[t[0]][t[1]]) {
+      assign(st, S.sel.ref, st.grid[t[0]][t[1]]);
+    }
+    S.sel = null;
+  }
+  renderSide(true);
+});
+
+addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea')) return;
+  const k = e.key.toLowerCase();
+  if (k===' ') { S.paused = !S.paused; e.preventDefault(); }
+  else if (k==='1') act('speed','1');
+  else if (k==='2') act('speed','2');
+  else if (k==='3') act('speed','4');
+  else if (k==='escape') act('tool','select');
+  else if (k==='x') act('tool','erase');
+  else if (k==='c') act('cammode');
+  else if (k==='q') { targetZoom = 8; targetDist = 10; }
+  else if (k==='e') { targetZoom = 13; targetDist = 18; }
+  else if (k==='r') { targetZoom = 18; targetDist = 26; }
+  keys[k] = true;
+});
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+const keys = {};
+
+/* ================= LOOP ================= */
+let last = performance.now(), uiT = 0, sideT = 0;
+function frame(now) {
+  const rdt = Math.min(0.1, (now-last)/1000); last = now;
+  if (!S.paused && !S.over) simulate(rdt * S.speed);
+
+  updateParticles(rdt);
+
+  // time-based lighting
+  const hour = S.min / 60;
+  const dayProgress = (hour - OPEN) / (CLOSE - OPEN);
+  if (dayProgress >= 0 && dayProgress <= 1) {
+    const sunIntensity = 0.8 + 1.0 * Math.sin(dayProgress * Math.PI);
+    sun.intensity = sunIntensity;
+    const sunColor = new THREE.Color().setHSL(0.1, 0.4, 0.5 + 0.3 * Math.sin(dayProgress * Math.PI));
+    sun.color.copy(sunColor);
+    const bgColor = new THREE.Color().setHSL(0.6, 0.3, 0.12 + 0.08 * Math.sin(dayProgress * Math.PI));
+    scene.background = bgColor;
+    scene.fog.color = bgColor;
+    scene.fog.near = 15 + 10 * Math.sin(dayProgress * Math.PI);
+    renderer.toneMappingExposure = 1.0 + 0.4 * Math.sin(dayProgress * Math.PI);
+  } else {
+    sun.intensity = 0.3;
+    sun.color.setHex(0x4466aa);
+    const nightColor = new THREE.Color(0x0a0f18);
+    scene.background = nightColor;
+    scene.fog.color = nightColor;
+    scene.fog.near = 12;
+    renderer.toneMappingExposure = 0.8;
+  }
+
+  // smooth zoom
+  if (usePerspective) {
+    currentDist += (targetDist - currentDist) * rdt * 5;
+  } else {
+    zoom += (targetZoom - zoom) * rdt * 5;
+  }
+  resize();
+
+  // animate fixtures
+  const hour = S.min / 60;
+  const dayProgress = (hour - OPEN) / (CLOSE - OPEN);
+  if (dayProgress >= 0 && dayProgress <= 1) {
+    const sunIntensity = 0.5 + 0.7 * Math.sin(dayProgress * Math.PI);
+    sun.intensity = sunIntensity;
+    const sunColor = new THREE.Color().setHSL(0.1, 0.3, 0.5 + 0.3 * Math.sin(dayProgress * Math.PI));
+    sun.color.copy(sunColor);
+    scene.background = new THREE.Color().setHSL(0.6, 0.2, 0.1 + 0.05 * Math.sin(dayProgress * Math.PI));
+  } else {
+    sun.intensity = 0.2;
+    sun.color.setHex(0x4466aa);
+    scene.background = new THREE.Color(0x0a0f18);
+  }
+
+  // animate fixtures
+  for (const st of S.stores) {
+    for (const f of st.fix) {
+      if (f.animatedElement && f.kind === 'register' && f.current) {
+        f.animatedElement.material.emissiveIntensity = 0.5 + Math.sin(S.abs * 8) * 0.3;
+      } else if (f.animatedElement) {
+        f.animatedElement.material.emissiveIntensity = 0.3;
+      }
+      if (f.sign) {
+        f.sign.material.emissive = new THREE.Color(KINDS.sign.color);
+        f.sign.material.emissiveIntensity = 0.2 + Math.sin(S.abs * 3 + f.r + f.c) * 0.1;
+      }
+    }
+  }
+
+  // pan with WASD
+  const pan = rdt * zoom * 0.5;
+  if (keys['w']) { camTarget.x -= pan; camTarget.z -= pan; }
+  if (keys['s']) { camTarget.x += pan; camTarget.z += pan; }
+  if (keys['a']) { camTarget.x -= pan; camTarget.z += pan; }
+  if (keys['d']) { camTarget.x += pan; camTarget.z -= pan; }
+  camTarget.x = clamp(camTarget.x, 0, COLS); camTarget.z = clamp(camTarget.z, 0, ROWS);
+
+  if (usePerspective) {
+    cam.position.set(
+      camTarget.x + Math.sin(camAngle) * currentDist,
+      15,
+      camTarget.z + Math.cos(camAngle) * currentDist
+    );
+  } else {
+    cam.position.copy(camTarget).add(CAM_OFFSET);
+  }
+  cam.lookAt(camTarget);
+  sun.position.copy(camTarget).add(new THREE.Vector3(6, 18, 6));
+  sun.target.position.copy(camTarget);
+
+  // selection ring follows target
+  const s = S.sel && !S.sel.ref.dead ? S.sel : null;
+  if (s) {
+    const obj = s.type==='fix' ? s.ref.mesh : s.ref.npc.mesh;
+    selRing.visible = true;
+    selRing.position.set(obj.position.x, 0.07, obj.position.z);
+    selGlow.position.copy(obj.position);
+    selGlow.position.y += 0.5;
+    selGlow.intensity = 1 + Math.sin(S.abs * 5) * 0.3;
+  } else {
+    selRing.visible = false;
+    selGlow.intensity = 0;
+  }
+
+  updatePathVisualization();
+
+  uiT += rdt;
+  if (uiT > 0.25) { uiT = 0; renderTop(); }
+  sideT += rdt;
+  if (sideT > 0.8) { sideT = 0; renderSide(); }
+
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+
+/* ================= START ================= */
+const first = makeStore('pet', 'Paws & Claws #1');
+S.stores.push(first);
+S.active = 0; first.group.visible = true;
+for (const id of ['food','toys']) first.inv[id] = 15;
+resize();
+buildTop();
+renderLeft();
+renderSide(true);
+renderTop();
+$('#hint').textContent = 'Middle-drag or WASD to move · Right-drag to rotate · Wheel or Q/E/R to zoom · C to toggle camera · Space pause · 1/2/3 speed · X demolish';
+msg('Welcome to your Pet Store. Build a Register, a Storeroom, then order stock and place Shelves.');
+msg('Tip: hire a Store Manager (needs a Manager Office) to auto-assign staff and auto-order.');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
